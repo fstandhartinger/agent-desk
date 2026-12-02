@@ -24,6 +24,9 @@ export function parseSlug(input: string): string | null {
 
 async function getAsset(slug: string, file: string) {
   const res = await fetch(assetUrl(slug, file), { credentials: 'same-origin', ...(file === 'card.json' ? { cache: 'no-store' as const } : {}) });
+  if (res.status === 404 && res.headers.get('x-desk-owner-session-stale') === '1') {
+    throw new Error('Melde dich erneut im Agent Desk an, um geschützte Erklärseiten zu öffnen.');
+  }
   if (res.status === 404) throw new Error('Diese Erklärseite gibt es nicht.');
   if (!res.ok) throw await errorFrom(res);
   return res;

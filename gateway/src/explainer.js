@@ -43,9 +43,17 @@ async function fetchUpstream(slug, file, headers = {}, method = 'GET') {
   return fetch(`${cfg.explainerOrigin()}/p/${slug}/${file}`, { method, headers, redirect: 'error', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
 }
 
-function ownerAssetHeaders() {
-  const token = cfg.explainerOwnerAssetToken();
-  return token ? { authorization: `Bearer ${token}` } : {};
+async function fetchAsset(slug, file, { owner, headers = {}, method = 'GET' }) {
+  const publicAsset = await fetchUpstream(slug, file, headers, method);
+  const token = owner && cfg.explainerOwnerAssetToken();
+  if (!token || publicAsset.status !== 404) return publicAsset;
+  await publicAsset.body?.cancel();
+
+  // Only an explicitly marked owner response may pass the credentialed request.
+  const protectedAsset = await fetchUpstream(slug, file, { ...headers, authorization: `Bearer ${token}` }, method);
+  if (protectedAsset.headers.get(OWNER_ONLY) === '1') return protectedAsset;
+  await protectedAsset.body?.cancel();
+  return new Response(null, { status: 404 });
 }
 
 /** Cached body of an explainer file, or null when upstream does not have it. */
@@ -54,7 +62,7 @@ async function loadFile(slug, file, { owner = false } = {}) {
   const key = `${slug}/${file}`;
   const hit = cache.get(key);
   if (file !== 'card.json' && hit && hit.exp > Date.now()) return hit;
-  const upstream = await fetchUpstream(slug, file, owner ? ownerAssetHeaders() : {});
+  const upstream = await fetchAsset(slug, file, { owner });
   const ownerOnly = upstream.headers.get(OWNER_ONLY) === '1';
   if (!upstream.ok || (ownerOnly && !owner)) {
     await upstream.body?.cancel();
@@ -104,27 +112,35 @@ export async function fetchExplainerPrivate(slug, file) {
 
 const COMMON = { 'cache-control': 'private, max-age=600', 'content-security-policy': EXPLAINER_CSP };
 const ownerResponse = (ownerOnly) => ownerOnly ? { 'cache-control': 'no-store', [OWNER_ONLY]: '1' } : {};
+const refreshIfStale = (owner) => !owner && cfg.explainerOwnerAssetToken() ? { 'x-desk-owner-session-stale': '1' } : {};
 
-async function streamAudio(req, res, slug, file) {
-  const upstream = await fetchUpstream(slug, file, { ...ownerAssetHeaders(), ...(req.headers.range ? { range: req.headers.range } : {}) }, req.method);
-  if (!upstream.ok && upstream.status !== 416) return sendJson(res, upstream.status === 404 ? 404 : 502, { error: TEXT.explainerMissing });
-  const headers = { ...COMMON, ...ownerResponse(upstream.headers.get(OWNER_ONLY) === '1'), 'content-type': TYPES.mp3, 'accept-ranges': 'bytes' };
+async function streamAudio(req, res, slug, file, owner) {
+  const headers = req.headers.range ? { range: req.headers.range } : {};
+  const upstream = await fetchAsset(slug, file, { owner, headers, method: req.method });
+  const ownerOnly = upstream.headers.get(OWNER_ONLY) === '1';
+  if (ownerOnly && !owner) {
+    await upstream.body?.cancel();
+    return sendJson(res, 404, { error: TEXT.notFound });
+  }
+  if (upstream.status === 404) return sendJson(res, 404, { error: TEXT.explainerMissing }, refreshIfStale(owner));
+  if (!upstream.ok && upstream.status !== 416) return sendJson(res, 502, { error: TEXT.explainerMissing });
+  const responseHeaders = { ...COMMON, ...ownerResponse(ownerOnly), 'content-type': TYPES.mp3, 'accept-ranges': 'bytes' };
   for (const name of ['content-length', 'content-range']) {
     const value = upstream.headers.get(name);
-    if (value) headers[name] = value;
+    if (value) responseHeaders[name] = value;
   }
-  res.writeHead(upstream.status, headers);
+  res.writeHead(upstream.status, responseHeaders);
   if (req.method === 'HEAD' || !upstream.body) return res.end();
   await pipeline(Readable.fromWeb(upstream.body), res);
 }
 
-export async function handleExplainer(req, res, slug, file) {
+export async function handleExplainer(req, res, slug, file, { owner = false } = {}) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: TEXT.methodNotAllowed });
   if (!validPath(slug, file)) return sendJson(res, 400, { error: TEXT.explainerPath });
   try {
-    if (file === 'audio.mp3') return await streamAudio(req, res, slug, file);
-    const entry = await loadFile(slug, file, { owner: true });
-    if (!entry) return sendJson(res, 404, { error: TEXT.notFound });
+    if (file === 'audio.mp3') return await streamAudio(req, res, slug, file, owner);
+    const entry = await loadFile(slug, file, { owner });
+    if (!entry) return sendJson(res, 404, { error: TEXT.notFound }, refreshIfStale(owner));
     res.writeHead(200, { ...COMMON, ...(file === 'card.json' ? { 'cache-control': 'no-store' } : {}), ...ownerResponse(entry.ownerOnly), 'content-type': entry.type, 'content-length': entry.body.length });
     res.end(req.method === 'HEAD' ? undefined : entry.body);
   } catch {

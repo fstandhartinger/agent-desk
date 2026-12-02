@@ -8,6 +8,9 @@ import { TEXT, inMinutes, tooManyAttempts } from './messages.js';
 
 export const COOKIE_NAME = 'desk_s';
 const revokedFile = () => process.env.DESK_REVOKED_FILE || '/tmp/agent-desk-revoked-sessions.json';
+// Protected playback requires a cookie issued by this gateway process. The ordinary logout
+// denylist can disappear on container replacement, so earlier cookies cannot grant playback.
+const ownerPlaybackGeneration = crypto.randomBytes(16).toString('base64url');
 const MAX_AGE_S = 30 * 24 * 3600;
 const perIp = new FailureLimiter(5, 15 * 60_000);
 const overall = new FailureLimiter(40, 15 * 60_000);
@@ -106,10 +109,16 @@ export function safeEqual(a, b) {
 }
 
 export function issueCookie(now = Date.now(), extra = {}) {
-  const payload = Buffer.from(JSON.stringify({ ...extra, iat: now, exp: now + MAX_AGE_S * 1000, sid: crypto.randomBytes(9).toString('base64url') })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({
+    ...extra, iat: now, exp: now + MAX_AGE_S * 1000, sid: crypto.randomBytes(9).toString('base64url'),
+    ownerPlaybackGeneration,
+  })).toString('base64url');
   rememberSession(payload);
   return `${COOKIE_NAME}=${payload}.${hmac(payload)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${MAX_AGE_S}`;
 }
+
+export const canPlayOwnerExplainer = (session) =>
+  session.ownerPlaybackGeneration === ownerPlaybackGeneration && !revoked.has(session.sid);
 
 // Known signed cookie receipts permit native devices to target any still-valid owner session.
 // Missing receipts fail closed after replacement until that browser authenticates again.
