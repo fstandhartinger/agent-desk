@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { MessageSquarePlus, Play, X } from 'lucide-react';
 import type { Point } from '../../lib/explainer';
+import OwnerPointQuestion from './OwnerPointQuestion';
 
-interface Props { point: Point & { id: string }; onResume: () => void; onAsk: () => void; onClose: () => void }
+interface Props { point: Point & { id: string }; ownerSlug?: string; onResume: () => void; onAsk: () => void; onClose: () => void }
 
-export default function PointCard({ point, onResume, onAsk, onClose }: Props) {
+export default function PointCard({ point, ownerSlug, onResume, onAsk, onClose }: Props) {
+  const [askOpen, setAskOpen] = useState(false);
   return (
     <section aria-label={`Erklärung: ${point.title}`} className="relative animate-rise overflow-hidden rounded-2xl border border-violet/30 bg-gradient-to-b from-violet/[0.10] to-ink-800/60 p-4 lg:p-5">
       <div aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-violet" />
@@ -22,13 +25,14 @@ export default function PointCard({ point, onResume, onAsk, onClose }: Props) {
         <p className="mt-3 break-words text-xs text-mute">Quellen: {point.sources.join(' · ')}</p>
       ) : null}
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={onAsk} className="flex h-10 items-center gap-2 rounded-full bg-violet px-4 text-sm font-semibold text-white transition-colors hover:bg-violet-light">
+        <button type="button" onClick={ownerSlug ? () => setAskOpen(!askOpen) : onAsk} aria-expanded={ownerSlug ? askOpen : undefined} className="flex h-10 items-center gap-2 rounded-full bg-violet px-4 text-sm font-semibold text-white transition-colors hover:bg-violet-light">
           <MessageSquarePlus className="h-4 w-4" /> Dazu fragen
         </button>
         <button type="button" onClick={onResume} className="flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-4 text-sm font-medium text-fg-2 transition-colors hover:bg-white/[0.08] hover:text-fg">
           <Play className="h-3.5 w-3.5" fill="currentColor" /> Weiter abspielen
         </button>
       </div>
+      {ownerSlug && askOpen && <OwnerPointQuestion slug={ownerSlug} pointId={point.id} />}
     </section>
   );
 }

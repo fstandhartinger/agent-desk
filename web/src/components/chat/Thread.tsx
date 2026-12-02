@@ -47,7 +47,7 @@ export default function Thread() {
 }
 
 function suggestions(p: PageState): string[] {
-  const x = p.explainer;
+  const x = p.explainer?.ownerOnly ? null : p.explainer;
   const point = p.pointId && x?.points.points[p.pointId];
   if (point) return [`Erklär mir „${point.title}“ genauer.`, `Welche Quellen stützen „${point.title}“?`, 'Was bedeutet das konkret für die nächsten Schritte?'];
   if (x) {
@@ -73,7 +73,7 @@ function EmptyState() {
           <MessagesSquare className="h-5 w-5" />
         </div>
         <h2 className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-fg">
-          {page.explainer ? 'Frag zur Erklärung – oder zum Workshop.' : 'Worüber willst du sprechen?'}
+          {page.explainer && !page.explainer.ownerOnly ? 'Frag zur Erklärung – oder zum Workshop.' : 'Worüber willst du sprechen?'}
         </h2>
         <p className="mt-2 text-[15px] leading-relaxed text-dim">
           Tippen, diktieren oder live sprechen. Der Desk liest Board, Jobs und Dokumente mit und kann Aufgaben an Claude Code geben.

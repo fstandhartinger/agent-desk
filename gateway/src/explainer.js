@@ -1,5 +1,9 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { audit } from './audit.js';
 import { cfg } from './config.js';
-import { sendJson } from './http.js';
+import { readJson, sendJson } from './http.js';
+import { completeChat } from './llm.js';
 import { TEXT } from './messages.js';
 
 const SLUG = /^[a-z0-9-]{3,80}$/;
@@ -13,13 +17,14 @@ const TTL_MS = 10 * 60_000;
 const MAX_ENTRY_BYTES = 8_000_000;
 const MAX_CACHE_BYTES = 64_000_000;
 const UPSTREAM_TIMEOUT_MS = 15_000;
+const OWNER_ONLY = 'x-explainer-owner-only';
 // The stage and player pages carry inline script/style by design; they are Florian's own published explainers.
 export const EXPLAINER_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'";
 
 const cache = new Map(); // "slug/file" -> {status, type, body, exp}
 let cacheBytes = 0;
 
-export const validPath = (slug, file) => SLUG.test(slug) && (NAMED_FILES.has(file) || ASSET.test(file) || /^end-frames\/\d{3}\.png$/.test(file));
+export const validPath = (slug, file) => SLUG.test(slug) && (NAMED_FILES.has(file) || ASSET.test(file) || /^end-frames\/\d{3}\.(?:png|webp)$/.test(file));
 const extOf = (file) => file.slice(file.lastIndexOf('.') + 1);
 
 function remember(key, entry) {
@@ -34,23 +39,34 @@ function remember(key, entry) {
   cacheBytes += entry.body.length;
 }
 
-async function fetchUpstream(slug, file, headers = {}) {
-  return fetch(`${cfg.explainerOrigin()}/p/${slug}/${file}`, { headers, redirect: 'error', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+async function fetchUpstream(slug, file, headers = {}, method = 'GET') {
+  return fetch(`${cfg.explainerOrigin()}/p/${slug}/${file}`, { method, headers, redirect: 'error', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+}
+
+function ownerAssetHeaders() {
+  const token = cfg.explainerOwnerAssetToken();
+  return token ? { authorization: `Bearer ${token}` } : {};
 }
 
 /** Cached body of an explainer file, or null when upstream does not have it. */
-export async function fetchExplainerFile(slug, file) {
+async function loadFile(slug, file, { owner = false } = {}) {
   if (!validPath(slug, file)) return null;
   const key = `${slug}/${file}`;
   const hit = cache.get(key);
   if (file !== 'card.json' && hit && hit.exp > Date.now()) return hit;
-  const upstream = await fetchUpstream(slug, file);
-  if (!upstream.ok) return null;
+  const upstream = await fetchUpstream(slug, file, owner ? ownerAssetHeaders() : {});
+  const ownerOnly = upstream.headers.get(OWNER_ONLY) === '1';
+  if (!upstream.ok || (ownerOnly && !owner)) {
+    await upstream.body?.cancel();
+    return null;
+  }
   const body = Buffer.from(await upstream.arrayBuffer());
-  const entry = { status: 200, type: TYPES[extOf(file)], body, exp: Date.now() + TTL_MS };
-  if (file !== 'card.json' && body.length <= MAX_ENTRY_BYTES) remember(key, entry);
+  const entry = { status: 200, type: TYPES[extOf(file)], body, exp: Date.now() + TTL_MS, ownerOnly };
+  if (!ownerOnly && file !== 'card.json' && body.length <= MAX_ENTRY_BYTES) remember(key, entry);
   return entry;
 }
+
+export const fetchExplainerFile = (slug, file) => loadFile(slug, file);
 
 export async function fetchExplainerJson(slug, file) {
   try {
@@ -87,25 +103,19 @@ export async function fetchExplainerPrivate(slug, file) {
 }
 
 const COMMON = { 'cache-control': 'private, max-age=600', 'content-security-policy': EXPLAINER_CSP };
+const ownerResponse = (ownerOnly) => ownerOnly ? { 'cache-control': 'no-store', [OWNER_ONLY]: '1' } : {};
 
 async function streamAudio(req, res, slug, file) {
-  const upstream = await fetchUpstream(slug, file, req.headers.range ? { range: req.headers.range } : {});
-  if (!upstream.ok && upstream.status !== 206) return sendJson(res, upstream.status === 404 ? 404 : 502, { error: TEXT.explainerMissing });
-  const headers = { ...COMMON, 'content-type': TYPES.mp3, 'accept-ranges': 'bytes' };
+  const upstream = await fetchUpstream(slug, file, { ...ownerAssetHeaders(), ...(req.headers.range ? { range: req.headers.range } : {}) }, req.method);
+  if (!upstream.ok && upstream.status !== 416) return sendJson(res, upstream.status === 404 ? 404 : 502, { error: TEXT.explainerMissing });
+  const headers = { ...COMMON, ...ownerResponse(upstream.headers.get(OWNER_ONLY) === '1'), 'content-type': TYPES.mp3, 'accept-ranges': 'bytes' };
   for (const name of ['content-length', 'content-range']) {
     const value = upstream.headers.get(name);
     if (value) headers[name] = value;
   }
   res.writeHead(upstream.status, headers);
   if (req.method === 'HEAD' || !upstream.body) return res.end();
-  const reader = upstream.body.getReader();
-  res.on('close', () => reader.cancel().catch(() => /* ignored */ {}));
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!res.write(value)) await new Promise((resolve) => res.once('drain', resolve));
-  }
-  res.end();
+  await pipeline(Readable.fromWeb(upstream.body), res);
 }
 
 export async function handleExplainer(req, res, slug, file) {
@@ -113,14 +123,54 @@ export async function handleExplainer(req, res, slug, file) {
   if (!validPath(slug, file)) return sendJson(res, 400, { error: TEXT.explainerPath });
   try {
     if (file === 'audio.mp3') return await streamAudio(req, res, slug, file);
-    const entry = await fetchExplainerFile(slug, file);
+    const entry = await loadFile(slug, file, { owner: true });
     if (!entry) return sendJson(res, 404, { error: TEXT.notFound });
-    res.writeHead(200, { ...COMMON, ...(file === 'card.json' ? { 'cache-control': 'no-store' } : {}), 'content-type': entry.type, 'content-length': entry.body.length });
+    res.writeHead(200, { ...COMMON, ...(file === 'card.json' ? { 'cache-control': 'no-store' } : {}), ...ownerResponse(entry.ownerOnly), 'content-type': entry.type, 'content-length': entry.body.length });
     res.end(req.method === 'HEAD' ? undefined : entry.body);
   } catch {
     if (!res.headersSent) sendJson(res, 502, { error: TEXT.explainerDown });
     else res.destroy();
   }
+}
+
+/** Owner-only questions stay out of chat transcripts and go to one explicitly configured ZDR model. */
+export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits }) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: TEXT.methodNotAllowed });
+  if (!SLUG.test(slug) || !cfg.explainerOwnerAssetToken()) return sendJson(res, 404, { error: TEXT.notFound });
+  const { question, pointId } = await readJson(req, 4096);
+  if (typeof question !== 'string' || question.trim().length < 3 || question.length > 500 ||
+      typeof pointId !== 'string' || !/^[\w-]{1,120}$/.test(pointId)) {
+    return sendJson(res, 400, { error: 'Wähle einen Punkt und gib eine kurze Frage ein.' });
+  }
+  const model = cfg.explainerOwnerAskModel();
+  if (!model) return sendJson(res, 503, { error: 'Die Fragenfunktion für private Erklärungen ist deaktiviert.' });
+  const rate = limits.check(sid, 'chat');
+  const spend = limits.check(sid, 'spend');
+  const gate = rate.ok ? spend : rate;
+  if (!gate.ok) return sendJson(res, 429, { error: gate.reason }, { 'retry-after': String(gate.retryAfter) });
+
+  try {
+    const entry = await loadFile(slug, 'points.json', { owner: true });
+    const points = entry?.ownerOnly ? JSON.parse(entry.body.toString('utf8'))?.points : null;
+    const point = points && Object.hasOwn(points, pointId) ? points[pointId] : null;
+    if (!point) return sendJson(res, 404, { error: TEXT.notFound });
+    const excerpt = [point.title, point.short, point.more].filter((s) => typeof s === 'string').join('\n').slice(0, 4000);
+    const { message, costUsd } = await completeChat({
+      model, zdrOnly: true, maxTokens: 700, signal: AbortSignal.timeout(30_000),
+      messages: [
+        { role: 'system', content: 'Beantworte die Frage auf Deutsch anhand dieses Erklärpunkts. Verwende nur die Angaben im Punkt und erfinde keine Details. Ist die Antwort daraus nicht ableitbar, sag das knapp.' },
+        { role: 'user', content: JSON.stringify({ point: excerpt, question: question.trim() }) },
+      ],
+    });
+    const answer = message.content.trim();
+    if (answer) {
+      audit({ action: 'explainer.owner_ask', cost_usd: costUsd });
+      return sendJson(res, 200, { answer });
+    }
+  } catch {
+    // Publisher and model errors can contain private text. Return a fixed message.
+  }
+  return sendJson(res, 502, { error: 'Die Frage konnte gerade nicht beantwortet werden.' });
 }
 
 export function clearExplainerCacheForTests() {
