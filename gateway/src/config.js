@@ -4,7 +4,17 @@ import { join } from 'node:path';
 const env = (name, fallback = '') => process.env[name] ?? fallback;
 // counts: a positive integer, else the default (a typo never removes a cap)
 const capCount = (name, fallback) => { const n = Number(env(name, '').trim()); return Number.isInteger(n) && n > 0 ? n : fallback; };
-const capUsd = (name, fallback) => { const raw = env(name, '').trim(); if (!raw) return fallback; const n = Number(raw); return Number.isFinite(n) && n >= 0 ? n : fallback; };
+// A set value that is rejected is reported once per name and value, so a typo does not silently become the default.
+const rejected = new Set();
+const reject = (name, raw, fallback, rule) => {
+  const key = `${name}=${raw}`;
+  if (!rejected.has(key)) { rejected.add(key); console.warn(`${new Date().toISOString()} config: ${name} is not ${rule}; using the default ${fallback}`); }
+  return fallback;
+};
+// Money caps: a finite number >= 0; 0 is the kill switch. Anything else (text, NaN, 1,5, Infinity, 1e400, negative) keeps the default; it never removes the cap.
+const capUsd = (name, fallback) => { const raw = env(name, '').trim(); if (!raw) return fallback; const n = Number(raw); return Number.isFinite(n) && n >= 0 ? n : reject(name, raw, fallback, 'a finite number >= 0'); };
+// Prices: a finite number > 0, otherwise the default (a NaN or negative price would hide or shrink the recorded spend).
+const priceUsd = (name, fallback) => { const raw = env(name, '').trim(); if (!raw) return fallback; const n = Number(raw); return Number.isFinite(n) && n > 0 ? n : reject(name, raw, fallback, 'a finite number > 0'); };
 
 export const cfg = {
   port: () => Number(env('PORT', '8080')),
@@ -43,9 +53,9 @@ export const cfg = {
   httpGetHour: () => capCount('DESK_HTTP_GET_HOUR', 60),
   voiceWatchdogMs: () => Number(env('DESK_VOICE_WATCHDOG_MS', '6000')), // no assistant audio this long after a tool result -> ask again
   voiceNoAnswerMs: () => Number(env('DESK_VOICE_NO_ANSWER_MS', '10000')), // a question with no answer and no running tool this long -> recovery (later than the adapter nudge above)
-  visionCapUsdHour: () => Number(env('DESK_VISION_CAP_USD_HOUR', '0.6')), // screen vision cost per session hour (sliding window)
-  visionPriceIn: () => Number(env('DESK_VISION_PRICE_IN', '0.75')), // USD per 1M tokens, gemini-3.8-flash (2 Nov 2026; doubles 1 Jan 2027)
-  visionPriceOut: () => Number(env('DESK_VISION_PRICE_OUT', '3.75')),
+  visionCapUsdHour: () => capUsd('DESK_VISION_CAP_USD_HOUR', 0.6), // screen vision cost per session hour (sliding window)
+  visionPriceIn: () => priceUsd('DESK_VISION_PRICE_IN', 0.75), // USD per 1M tokens, gemini-3.8-flash (2 Nov 2026; doubles 1 Jan 2027)
+  visionPriceOut: () => priceUsd('DESK_VISION_PRICE_OUT', 3.75),
   visionTimeoutMs: () => Number(env('DESK_VISION_TIMEOUT_MS', '8000')), // interval / start / foreground frames: nobody waits (3 Nov: 6 s sat on the tail of 3.3-5.9 s)
   visionFreshTimeoutMs: () => Number(env('DESK_VISION_FRESH_TIMEOUT_MS', '6000')), // a fresh look is awaited by voice (visionFreshWaitMs 5.5 s)
   visionFreshWaitMs: () => Number(env('DESK_VISION_FRESH_WAIT_MS', '5500')),
@@ -58,7 +68,7 @@ export const cfg = {
   computerRunUsd: () => capUsd('DESK_COMPUTER_RUN_USD', 1.5),
   computerDayUsd: () => capUsd('DESK_COMPUTER_DAY_USD', 5),
   computerStatePath: () => env('DESK_COMPUTER_STATE', process.env.NODE_ENV === 'production' ? join(tmpdir(), 'agent-desk-computer-day.json') : ''), // the daily spend survives a gateway restart (not a new container without a volume)
-  dailyCapUsd: () => Number(env('DESK_DAILY_USD_CAP', '15')),
+  dailyCapUsd: () => capUsd('DESK_DAILY_USD_CAP', 15),
   vizGraceMs: () => Number(env('DESK_VIZ_GRACE_MS', '3500')),
   openrouterKey: () => env('OPENROUTER_API_KEY'),
   openrouterBase: () => env('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
