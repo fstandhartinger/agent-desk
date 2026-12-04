@@ -535,7 +535,10 @@ export async function build(o) {
       touchDoc: db.prepare('UPDATE docs SET node=?, class=? WHERE id=?'),
       docById: db.prepare('SELECT * FROM docs WHERE id = ?'),
       delDoc: db.prepare('DELETE FROM docs WHERE id = ?'),
-      delChunks: db.prepare('DELETE FROM chunks WHERE rowid BETWEEN ? AND ?'),
+      // A rowid range on the FTS5 table itself scans every chunk (about 0.7 s per document at 750k chunks, 10 s cold), so the
+      // rowids of a document come from the content shadow table (id = rowid, a b-tree range) and go one by one (the fast path).
+      chunkIds: db.prepare('SELECT id FROM chunks_content WHERE id BETWEEN ? AND ?'),
+      delChunk: db.prepare('DELETE FROM chunks WHERE rowid = ?'),
       insChunk: db.prepare('INSERT INTO chunks(rowid, doc_id, line, heading, body) VALUES(?,?,?,?,?)'),
       delNodes: db.prepare('DELETE FROM nodes WHERE owner = ?'),
       insNode: db.prepare('INSERT OR REPLACE INTO nodes(path, parent, title, summary, size, updated, kind, open, class, sort, owner) VALUES(?,?,?,?,?,?,?,?,?,?,?)'),
@@ -543,7 +546,10 @@ export async function build(o) {
     let inTx = 0;
     const begin = () => { if (!inTx) { db.exec('BEGIN'); } inTx += 1; };
     const commit = (force = false) => { if (inTx && (force || inTx >= BATCH_DOCS)) { db.exec('COMMIT'); inTx = 0; } };
-    const wipeDoc = (id) => { st.delChunks.run(chunkRowid(id, 0), chunkRowid(id, CHUNK_SPAN - 1)); st.delNodes.run(id); };
+    const wipeDoc = (id) => {
+      for (const r of st.chunkIds.all(chunkRowid(id, 0), chunkRowid(id, CHUNK_SPAN - 1))) st.delChunk.run(r.id);
+      st.delNodes.run(id);
+    };
     const addNodes = (nodes) => { for (const n of nodes) st.insNode.run(n.path, n.parent, nul(n.title), nul(n.summary), nul(n.size), nul(n.updated), n.kind, nul(n.open), n.class, n.sort, n.owner); };
 
     const stats = { added: 0, updated: 0, touched: 0, removed: 0, skipped: 0, unchanged: 0, chunks: 0, boardAdded: 0 };

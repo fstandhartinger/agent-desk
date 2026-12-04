@@ -185,6 +185,9 @@ test('incremental: only changed files are re-read, removed files go, ids and chu
   assert.equal(all("SELECT d.id FROM docs d WHERE d.path LIKE '%nodate-job%'").length, 0);
   // chunks of removed docs are gone too: every chunk belongs to a doc
   assert.equal(one('SELECT count(*) AS n FROM chunks WHERE doc_id NOT IN (SELECT id FROM docs)').n, 0);
+  // and the full-text index agrees with its content table after the rowid-by-rowid deletes
+  const d = new sqlite.DatabaseSync(path.join(fx.mapDir, 'index.sqlite'));
+  try { d.exec("INSERT INTO chunks(chunks, rank) VALUES('integrity-check', 1)"); } finally { d.close(); }
 });
 
 test('a different schema version rebuilds fully; a failed start leaves the live index untouched', { skip }, () => {
