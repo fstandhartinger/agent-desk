@@ -33,7 +33,7 @@ export const registerPlayer = (p: Player | null) => {
 export const getPlayer = () => player;
 
 export function selectPoint(pointId: string | null) {
-  pageStore.set((s) => ({ ...s, pointId, attached: pointId !== null }));
+  pageStore.set((s) => ({ ...s, pointId, attached: pointId !== null && !s.explainer?.ownerOnly }));
 }
 
 export function selectedPoint(): (Point & { id: string }) | null {
@@ -45,6 +45,6 @@ export function selectedPoint(): (Point & { id: string }) | null {
 /** Context sent with every chat/voice/Claude request; null without a loaded explainer. */
 export function currentContext(): PageContext | undefined {
   const { explainer, pointId, attached } = pageStore.get();
-  if (!explainer) return undefined;
+  if (!explainer || explainer.ownerOnly) return undefined;
   return buildContext(explainer, player?.time() ?? 0, attached ? pointId : null);
 }

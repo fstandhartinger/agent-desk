@@ -24,6 +24,11 @@ export const cfg = {
   deskOrigin: () => env('DESK_ORIGIN', 'https://desk.app.mintapis.com'),
   explainerOrigin: () => env('EXPLAINER_ORIGIN', 'https://explainers.app.mintapis.com'),
   explainerContextToken: () => env('EXPLAINER_CONTEXT_TOKEN'), // bearer for the private context.json / deepdive.md (never sent to the browser)
+  explainerOwnerAssetToken: () => env('EXPLAINER_OWNER_ASSET_TOKEN'),
+  explainerOwnerAskModel: () => {
+    const model = env('DESK_OWNER_EXPLAINER_ASK_MODEL').trim();
+    return /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/i.test(model) ? model : '';
+  },
   textModel: () => env('DESK_TEXT_MODEL', 'deepseek/deepseek-v4.1-flash-20261017:nitro'),
   vizModel: () => env('DESK_VIZ_MODEL') || cfg.textModel(),
   memoryModel: () => env('DESK_MEMORY_MODEL') || cfg.textModel(),

@@ -78,8 +78,10 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
         setX(ex);
         setDuration(ex.timeline.duration);
         pageStore.set((s) => ({ ...s, explainer: ex, sceneId: ex.timeline.scenes[0]?.id ?? null, pointId: null, attached: false }));
-        rememberExplainer(slug, titleOf(ex), ex.cardId);
-        logActivity('explainer', 'Erklärung geladen', titleOf(ex), 'violet');
+        if (!ex.ownerOnly) {
+          rememberExplainer(slug, titleOf(ex), ex.cardId);
+          logActivity('explainer', 'Erklärung geladen', titleOf(ex), 'violet');
+        }
       })
       .catch((e: unknown) => {
         if (!live) return;
@@ -108,7 +110,7 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
     if (!ex?.points.points[id]) return;
     audio.current?.pause();
     selectPoint(id);
-    logActivity('explainer', 'Punkt angeklickt', ex.points.points[id].title, 'violet');
+    if (!ex.ownerOnly) logActivity('explainer', 'Punkt angeklickt', ex.points.points[id].title, 'violet');
   }, []);
 
   const copyFinalFrame = useCallback(() => {
@@ -384,8 +386,10 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
               {point && pointId && (
                 <div ref={card} className="mt-4 scroll-mb-14 lg:scroll-mb-4">
                   <PointCard
+                    key={`${x.slug}/${pointId}`}
                     point={{ ...point, id: pointId }}
                     onAsk={onAsk}
+                    ownerSlug={x.ownerOnly ? x.slug : undefined}
                     onClose={closePoint}
                     onResume={() => {
                       closePoint();
@@ -414,7 +418,7 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
         onPause={() => setPaused(true)}
         onEnded={() => setPaused(true)}
         onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setDuration(e.currentTarget.duration)}
-        onError={() => logActivity('explainer', 'Audio konnte nicht geladen werden', slug, 'red')}
+        onError={() => logActivity('explainer', 'Audio konnte nicht geladen werden', x?.slug === slug && !x.ownerOnly ? slug : undefined, 'red')}
       />
     </div>
   );

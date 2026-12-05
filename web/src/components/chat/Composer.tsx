@@ -256,15 +256,16 @@ function RecTimer({ since }: { since: number }) {
 
 function ContextChips() {
   const { explainer, attached, pointId, sceneId } = useStore(pageStore);
+  const context = explainer?.ownerOnly ? null : explainer;
   const point = attached && pointId ? selectedPoint() : null;
   const [, tick] = useState(0);
   useEffect(() => {
-    if (!explainer || point) return;
+    if (!context || point) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [explainer, point]);
-  if (!explainer) return null;
-  const scene = sceneId ? explainer.points.points[sceneId]?.title : null;
+  }, [context, point]);
+  if (!context) return null;
+  const scene = sceneId ? context.points.points[sceneId]?.title : null;
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
       {point ? (

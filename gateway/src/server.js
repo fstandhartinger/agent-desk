@@ -5,7 +5,7 @@ import { createArtifactService, artifactInstructions } from './artifacts.js';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { audit, setAuditSink } from './audit.js';
-import { bridgeFailures, login, logout, originOk, readSession, requestLoginLink, safeEqual } from './auth.js';
+import { bridgeFailures, canPlayOwnerExplainer, login, logout, originOk, readSession, requestLoginLink, safeEqual } from './auth.js';
 import { BRIDGE_HOST, BridgeHub } from './bridgeHub.js';
 import { ensureSimple, normalizeCanvas } from './canvas.js';
 import { createCanvasBus } from './canvasBus.js';
@@ -13,7 +13,7 @@ import { createCanvasSession, createIllustrator } from './illustrator.js';
 import { handleChat } from './chat.js';
 import { handleClaudeApi } from './claudeApi.js';
 import { cfg } from './config.js';
-import { handleExplainer } from './explainer.js';
+import { handleExplainer, handleOwnerExplainerAsk } from './explainer.js';
 import { handleHandoff, handleHandoffDiscard } from './handoff.js';
 import { handleClaudeProposal, handleClaudeProposalDiscard } from './claudeProposal.js';
 import { attachKnowledge } from './knowledge.js';
@@ -35,7 +35,9 @@ import { createResearchManager, withResearchAttach } from './research/manager.js
 import { completeChat } from './llm.js';
 import { createCardOpeningAudio } from './cardOpeningAudio.js';
 
-const EXPLAINER_ROUTE = /^\/api\/explainer\/([^/]+)\/([^/]+|end-frames\/\d{3}\.png)$/;
+const EXPLAINER_ROUTE = /^\/api\/explainer\/([^/]+)\/([^/]+|end-frames\/\d{3}\.(?:png|webp))$/;
+const EXPLAINER_PREFIX = '/api/explainer/';
+const EXPLAINER_LOG_PATH = '/api/explainer/*';
 
 function securityHeaders() {
   const wsOrigin = cfg.deskOrigin().replace(/^http/, 'ws');
@@ -116,6 +118,9 @@ export function createApp({ deviceOptions = {}, traceOptions = {} } = {}) {
   async function route(req, res) {
     const url = new URL(req.url, 'http://desk.local');
     const { pathname } = url;
+    if (pathname.startsWith(EXPLAINER_PREFIX) || req.url.startsWith(EXPLAINER_PREFIX)) {
+      req.logFields = { ...req.logFields, path: EXPLAINER_LOG_PATH };
+    }
     const ip = clientIp(req);
 
     if (pathname === '/healthz') return sendJson(res, 200, { ok: true, bridges: hub.status().map((b) => b.host) });
@@ -159,7 +164,16 @@ export function createApp({ deviceOptions = {}, traceOptions = {} } = {}) {
     if (pathname === '/api/claude/proposal') return handleClaudeProposal(req, res, { sid, ip, hub, limits });
     if (pathname === '/api/transcribe' && req.method === 'POST') return handleTranscribe(req, res, { sid, ip, limits });
     const explainer = EXPLAINER_ROUTE.exec(pathname);
-    if (explainer) return handleExplainer(req, res, explainer[1], explainer[2]);
+    if (explainer) {
+      const [, slug, file] = explainer;
+      const owner = canPlayOwnerExplainer(session);
+      if (file === 'ask') {
+        if (req.method === 'POST' && (!req.headers.origin || !originOk(req))) return sendJson(res, 403, { error: TEXT.badOrigin });
+        if (!owner) return sendJson(res, 404, { error: TEXT.notFound });
+        return handleOwnerExplainerAsk(req, res, slug, { sid, limits });
+      }
+      return handleExplainer(req, res, slug, file, { owner });
+    }
     if (await handleClaudeApi(req, res, url, { sid, ip, hub, limits })) return undefined;
     return sendJson(res, 404, { error: TEXT.notFound });
   }
@@ -171,7 +185,8 @@ export function createApp({ deviceOptions = {}, traceOptions = {} } = {}) {
     const path = (req.url ?? '').split('?')[0];
     if (path.startsWith('/api/device/') || (res.statusCode === 404 && !path.startsWith('/api/')) || (res.statusCode === 401 && path === '/api/auth/me')) return;
     let ip; try { ip = clientIp(req); } catch { /* socket already gone */ }
-    audit({ action: 'http.error', ip, detail: JSON.stringify({ path, method: req.method, status: res.statusCode, ...(res.errorMessage ? { message: res.errorMessage } : {}), ms: Date.now() - t0, bytes: Number(req.headers['content-length']) || 0 }) });
+    const explainer = req.logFields?.path === EXPLAINER_LOG_PATH;
+    audit({ action: 'http.error', ip, detail: JSON.stringify({ path: explainer ? EXPLAINER_LOG_PATH : path, method: req.method, status: res.statusCode, ...(!explainer && res.errorMessage ? { message: res.errorMessage } : {}), ms: Date.now() - t0, bytes: Number(req.headers['content-length']) || 0 }) });
   };
   const server = http.createServer((req, res) => {
     const t0 = Date.now();
@@ -179,7 +194,9 @@ export function createApp({ deviceOptions = {}, traceOptions = {} } = {}) {
     for (const [name, value] of Object.entries(securityHeaders())) res.setHeader(name, value);
     route(req, res).catch((err) => {
       res.errorMessage = short(String(err?.message ?? err), 120);
-      if (!err.status) console.error(`unhandled: ${short(err.stack || err.message, 500)}`);
+      if (!err.status) console.error(req.logFields?.path === EXPLAINER_LOG_PATH
+        ? 'unhandled: explainer request failed'
+        : `unhandled: ${short(err.stack || err.message, 500)}`);
       if (res.headersSent) return res.end();
       return sendJson(res, err.status || 500, { error: err.status ? short(err.message, 160) : TEXT.internal }, err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {});
     });

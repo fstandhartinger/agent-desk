@@ -1,5 +1,6 @@
 import type { PageContext } from './types';
 import { load, save } from './storage';
+import { errorFrom } from './api';
 
 // Shapes published by the explainer-video-webpage skill (timeline.json / points.json).
 export interface Word { w: string; s: number; e: number; scene: string }
@@ -8,7 +9,7 @@ export interface Timeline { title?: string; duration: number; scenes: Scene[]; w
 export interface Point { title: string; short?: string; more?: string; sources?: string[] }
 export interface Points { page: { title?: string; subtitle?: string; lang?: string }; points: Record<string, Point> }
 export interface EndFrame { id: string; start: number; end: number; endFrame: string; text?: string }
-export interface Explainer { cardId?: number; endFrames?: EndFrame[]; slug: string; timeline: Timeline; points: Points; sentences: number[][] }
+export interface Explainer { ownerOnly?: boolean; cardId?: number; endFrames?: EndFrame[]; slug: string; timeline: Timeline; points: Points; sentences: number[][] }
 
 export const SLUG_RE = /^[a-z0-9-]{3,80}$/;
 export const assetUrl = (slug: string, file: string) => `/api/explainer/${slug}/${file}`;
@@ -21,10 +22,18 @@ export function parseSlug(input: string): string | null {
   return SLUG_RE.test(slug) ? slug : null;
 }
 
-async function getJSON<T>(slug: string, file: string): Promise<T> {
+async function getAsset(slug: string, file: string) {
   const res = await fetch(assetUrl(slug, file), { credentials: 'same-origin', ...(file === 'card.json' ? { cache: 'no-store' as const } : {}) });
-  if (!res.ok) throw new Error(res.status === 404 ? 'Diese Erklärseite gibt es nicht.' : `Laden fehlgeschlagen (${res.status}).`);
-  return res.json() as Promise<T>;
+  if (res.status === 404 && res.headers.get('x-desk-owner-session-stale') === '1') {
+    throw new Error('Melde dich erneut im Agent Desk an, um geschützte Erklärseiten zu öffnen.');
+  }
+  if (res.status === 404) throw new Error('Diese Erklärseite gibt es nicht.');
+  if (!res.ok) throw await errorFrom(res);
+  return res;
+}
+
+async function getJSON<T>(slug: string, file: string): Promise<T> {
+  return (await getAsset(slug, file)).json() as Promise<T>;
 }
 
 /** Splits narration into caption sentences (same rule as the published player). */
@@ -42,15 +51,17 @@ export function splitSentences(words: Word[]): number[][] {
 }
 
 export async function loadExplainer(slug: string): Promise<Explainer> {
-  const [timeline, points, metadata, card] = await Promise.all([
-    getJSON<Timeline>(slug, 'timeline.json'),
+  const [timelineAsset, points, metadata, card] = await Promise.all([
+    getAsset(slug, 'timeline.json'),
     getJSON<Points>(slug, 'points.json').catch(() => ({ page: {}, points: {} }) as Points),
     getJSON<{ scenes?: EndFrame[] }>(slug, 'metadata.json').catch(() => /* malformed */ null),
     loadCardId(slug),
   ]);
+  const timeline = await timelineAsset.json() as Timeline;
+  const ownerOnly = timelineAsset.headers.get('x-explainer-owner-only') === '1';
   timeline.scenes ||= [];
   timeline.words ||= [];
-  return { slug, timeline, points, cardId: card, endFrames: Array.isArray(metadata?.scenes) ? metadata.scenes : [], sentences: splitSentences(timeline.words) };
+  return { slug, timeline, points, ownerOnly, cardId: card, endFrames: Array.isArray(metadata?.scenes) ? metadata.scenes : [], sentences: splitSentences(timeline.words) };
 }
 
 export async function loadCardId(slug: string): Promise<number | undefined> {
@@ -61,7 +72,7 @@ export async function loadCardId(slug: string): Promise<number | undefined> {
 /** Only allow the frame paths the publisher generates, under this explainer's authenticated proxy. */
 export function endFrameAt(x: Explainer, t: number) {
   const scene = sceneAt(x, t);
-  return x.endFrames?.find((s) => s.id === scene?.id && /^end-frames\/\d{3}\.png$/.test(s.endFrame));
+  return x.endFrames?.find((s) => s.id === scene?.id && /^end-frames\/\d{3}\.(?:png|webp)$/.test(s.endFrame));
 }
 
 export function slideTextAt(x: Explainer, t: number) {
