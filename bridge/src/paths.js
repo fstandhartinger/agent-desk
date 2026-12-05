@@ -16,8 +16,8 @@ export const LAPTOP_MIRROR = path.join(HOME, 'data', 'laptop-mirror');
 // Deny by path segment / file name, never by substring: job names such as tng-trustedtokens-mining-… must stay readable.
 // Upgrade wave 28 Oct: also the notify store (~/.notify), browser profiles (home-IP Chrome, Chrome, Firefox), cookie / login
 // databases, git credentials and the dev-secrets / bridge / hermes env files.
-const DENIED_SEGMENT = /^(\.git|\.ssh|\.gnupg|\.env.*|\.?secrets?|\.?credentials?|\.?tokens?|\.notify|\.mozilla|firefox|chromium|google-chrome(-.*)?|home-browser|home-chrome.*|chrome-(home|profile).*|browser-profiles?|User Data)$|sealed|wallet|reaxsign/i;
-const DENIED_FILE = /\.(key|pem|p12|pfx|env)$|^id_(rsa|dsa|ecdsa|ed25519)$|^auth\.json$|^\.netrc$|^\.git-credentials$|^dev-secrets\.env$|^(bridge|secrets)\.env$|(?:^|[._-])(?:secrets?|credentials?|tokens?)\.[^.]+$|\.(sqlite3?|sqlite-wal|sqlite-shm|vscdb)$|^cookies.*\.json$|\.har$|^\.credentials\.json$|^tokens?[^/]*\.json$|^(cookies?|login data|web data|local state|logins\.json|key[34]\.db)(-journal|-wal)?$/i;
+const DENIED_SEGMENT = /^(\.git|\.ssh|\.gnupg|\.env.*|\.?secrets?|\.?credentials?|\.?tokens?|\.notify|\.mozilla|firefox|chromium|google-chrome(-.*)?|home-browser|home-chrome.*|chrome-(home|profile).*|browser-profiles?|User Data)$|sealed|held[-_]?out|^pack-.+-ho$|^\.codex-attempt-|wallet|reaxsign/i;
+const DENIED_FILE = /^HO-.*\.jsonl$|^\.codex-attempt\.log(\.gz)?$|\.(key|pem|p12|pfx|env)$|^id_(rsa|dsa|ecdsa|ed25519)$|^auth\.json$|^\.netrc$|^\.git-credentials$|^dev-secrets\.env$|^(bridge|secrets)\.env$|(?:^|[._-])(?:secrets?|credentials?|tokens?)\.[^.]+$|\.(sqlite3?|sqlite-wal|sqlite-shm|vscdb)$|^cookies.*\.json$|\.har$|^\.credentials\.json$|^tokens?[^/]*\.json$|^(cookies?|login data|web data|local state|logins\.json|key[34]\.db)(-journal|-wal)?$/i;
 
 // Evaluation material the Desk must not read while it is graded on it (16 Nov 2026: a live Grok answer came from the
 // evaluating job's PROMPT.md). DESK_HIDE: comma list of job names; a path is hidden when any segment contains one of them
@@ -37,10 +37,32 @@ export function isHidden(p) {
   return segments.some((s, i) => s === 'desk-knowledge' && segments[i + 1] === 'eval');
 }
 
+// Held-out evaluation rows must never reach a Desk model (urgent card 593, 5 Dec 2026): the segment rules above deny the
+// held-out pack folders (heldout/, held-out/, pack-*-ho/, HO-*.jsonl) and Codex attempt logs. Transcripts that already
+// captured protected rows are listed by absolute path (or directory prefix), one per line, in the holds file; the custodian
+// removes a line once the copy is dispositioned. Missing file = no holds.
+const HOLDS_FILE = process.env.DESK_HOLDS_FILE || path.join(HOME, '.config', 'agent-desk', 'path-holds.list');
+let holdsCache = { mtime: -1, list: [] };
+function heldPaths() {
+  try {
+    const st = fs.statSync(HOLDS_FILE);
+    if (st.mtimeMs !== holdsCache.mtime) {
+      const list = fs.readFileSync(HOLDS_FILE, 'utf8').split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#') && path.isAbsolute(x));
+      holdsCache = { mtime: st.mtimeMs, list: list.map((x) => path.resolve(x)) };
+    }
+  } catch { holdsCache = { mtime: -1, list: [] }; /* no holds file */ }
+  return holdsCache.list;
+}
+
+export function isHeld(p) {
+  const s = String(p);
+  return heldPaths().some((h) => s === h || s.startsWith(h + path.sep));
+}
+
 export function isDenied(p) {
   const segments = String(p).split(/[\\/]/).filter(Boolean);
   const file = segments.at(-1) ?? '';
-  if (isHidden(p)) return true;
+  if (isHidden(p) || isHeld(p)) return true;
   // "storage_state….json" as two tests: /storage[_-]state.*\.json$/ rescanned to the end from every "storage_state" (critic r7)
   return segments.some((s) => DENIED_SEGMENT.test(s)) || DENIED_FILE.test(file) || (/storage[_-]state/i.test(file) && /\.json$/i.test(file) && !/[\n\r\u2028\u2029]/.test(file));
 }
