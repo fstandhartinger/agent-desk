@@ -15,8 +15,9 @@
 // - Builds into `<out>.new`, then swaps: the old tree is renamed away, the new one renamed in, the old one deleted. Directories 0700,
 //   files 0600. Reads the index read-only; writes only next to `--out`.
 // - A document whose path is denied (isDenied), has no text, or has a path that cannot be mapped safely never gets a file.
-// - Incremental by default (hard links for unchanged documents). Everything is re-read and re-scrubbed with --full, when the exporter
-//   version or the number of known secret values changed, and at least once a day.
+// - Incremental by default (hard links for unchanged documents). A full pass on a redactor change or after 24 hours
+//   re-reads and re-scrubs every document, then hard-links files whose bytes and timestamps still match. --full and
+//   changes to the exporter version or redaction mode always materialize fresh files.
 // - Needs Node >= 22.5 (node:sqlite), like the builder.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -121,6 +122,18 @@ function acquireLock(file) {
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
+// On an automatic full pass, reuse only after the current scrubber produces the same file bytes.
+function linkPrevious(old, dest, mtimeMs, mkdirs, contents) {
+  try {
+    const st = fs.lstatSync(old);
+    if (!st.isFile() || st.size === 0 || (mtimeMs && Math.abs(st.mtimeMs - mtimeMs) >= 2)) return 0;
+    if (contents && (st.size !== contents.length || !fs.readFileSync(old).equals(contents))) return 0;
+    mkdirs(path.dirname(dest));
+    fs.linkSync(old, dest);
+    return st.size;
+  } catch { return 0; /* missing or not linkable: write it */ }
+}
+
 // ---- the export ------------------------------------------------------------------------------------------------------------------
 /** Runs one export. Returns the summary (also written to <out>/.corpus-meta.json). */
 export async function exportCorpus({ db: dbFile, out, full = false, redact: doRedact = true, force = false, log = () => {} }) {
@@ -154,7 +167,8 @@ export async function exportCorpus({ db: dbFile, out, full = false, redact: doRe
     const redactSig = doRedact ? `${secretValueCount()}:${secretWindowCount()}` : 'off';
     const prev = readJson(path.join(out, META_FILE));
     const fullAt = prev?.fullAt ? Date.parse(prev.fullAt) : 0;
-    const reuse = !full && prev?.exportVersion === EXPORT_VERSION && prev.redactSig === redactSig && Date.now() - fullAt < FULL_EVERY_MS && fs.existsSync(out);
+    const compatible = !full && prev?.exportVersion === EXPORT_VERSION && prev.redact === doRedact;
+    const reuse = compatible && prev.redactSig === redactSig && Date.now() - fullAt < FULL_EVERY_MS;
 
     fs.mkdirSync(staged, { recursive: true, mode: 0o700 });
     const made = new Set([staged]);
@@ -173,33 +187,26 @@ export async function exportCorpus({ db: dbFile, out, full = false, redact: doRe
       if (doc.kind !== 'board' && isDenied(doc.path)) { stats.denied += 1; continue; }
       if (used.has(rel)) { stats.collisions += 1; continue; }
       const dest = path.join(staged, rel);
+      const old = path.join(out, rel);
       const mtimeMs = Number.isFinite(doc.mtime) && doc.mtime > 0 ? doc.mtime : 0;
-      let done = false;
-      if (reuse) {
-        const old = path.join(out, rel);
-        try {
-          const st = fs.lstatSync(old);
-          if (st.isFile() && st.size > 0 && (mtimeMs === 0 || Math.abs(st.mtimeMs - mtimeMs) < 2)) {
-            mkdirs(path.dirname(dest));
-            fs.linkSync(old, dest);
-            stats.reused += 1;
-            stats.files += 1;
-            stats.bytes += st.size;
-            done = true;
-          }
-        } catch { /* not there, or not linkable: write it */ }
-      }
-      if (!done) {
+      let linked = reuse ? linkPrevious(old, dest, mtimeMs, mkdirs) : 0;
+      let bytes = linked;
+      if (!linked) {
         const chunks = chunksOf.all(doc.id * CHUNK_SPAN, (doc.id + 1) * CHUNK_SPAN);
         if (chunks.length === 0) { stats.empty += 1; continue; }
-        const text = assemble(doc, chunks, scrub);
-        mkdirs(path.dirname(dest));
-        fs.writeFileSync(dest, text, { mode: 0o600 });
-        if (mtimeMs) { const t = new Date(mtimeMs); fs.utimesSync(dest, t, t); }
-        stats.written += 1;
-        stats.files += 1;
-        stats.bytes += Buffer.byteLength(text);
+        const contents = Buffer.from(assemble(doc, chunks, scrub));
+        bytes = contents.length;
+        if (compatible && !reuse) linked = linkPrevious(old, dest, mtimeMs, mkdirs, contents);
+        if (!linked) {
+          mkdirs(path.dirname(dest));
+          fs.writeFileSync(dest, contents, { mode: 0o600 });
+          if (mtimeMs) { const t = new Date(mtimeMs); fs.utimesSync(dest, t, t); }
+        }
       }
+      if (linked) stats.reused += 1;
+      else stats.written += 1;
+      stats.files += 1;
+      stats.bytes += bytes;
       used.add(rel);
       perSource[doc.source] = (perSource[doc.source] ?? 0) + 1;
     }
