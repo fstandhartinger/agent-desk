@@ -25,6 +25,8 @@ export const cfg = {
   explainerOrigin: () => env('EXPLAINER_ORIGIN', 'https://explainers.app.mintapis.com'),
   explainerContextToken: () => env('EXPLAINER_CONTEXT_TOKEN'), // bearer for the private context.json / deepdive.md (never sent to the browser)
   explainerOwnerAssetToken: () => env('EXPLAINER_OWNER_ASSET_TOKEN'),
+  explainerOwnerAskDigests: () => env('DESK_OWNER_EXPLAINER_ASK_DIGESTS')
+    .split(',').map((item) => item.trim().toLowerCase()).filter((item) => /^[a-f0-9]{64}$/.test(item)),
   explainerOwnerAskModel: () => {
     const model = env('DESK_OWNER_EXPLAINER_ASK_MODEL').trim();
     return /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/i.test(model) ? model : '';
