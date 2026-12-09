@@ -7,7 +7,10 @@ import { completeChat } from './llm.js';
 import { TEXT } from './messages.js';
 
 const SLUG = /^[a-z0-9-]{3,80}$/;
-const NAMED_FILES = new Set(['index.html', 'stage.html', 'explainer-core.js', 'timeline.js', 'timeline.json', 'points.json', 'audio.mp3', 'words.json', 'metadata.json', 'card.json']);
+const NAMED_FILES = new Set([
+  'index.html', 'stage.html', 'explainer-core.js', 'timeline.js', 'timeline.json', 'points.json', 'audio.mp3',
+  'words.json', 'metadata.json', 'card.json', 'fonts/InterVariable.woff2',
+]);
 const ASSET = /^[a-z0-9_-]+\.(png|jpg|svg|webp|woff2|css|js)$/;
 const TYPES = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json; charset=utf-8', css: 'text/css; charset=utf-8',

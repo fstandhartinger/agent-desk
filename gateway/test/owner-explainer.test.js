@@ -14,12 +14,14 @@ const TOKEN = randomBytes(32).toString('hex');
 const BODY = { pointId: 'chosen', question: 'Wie ist dieser Punkt gemeint?' };
 const POINTS = { page: { context: 'Other page content' }, points: { chosen: { title: 'Auswahl', short: 'Beispielinhalt' } } };
 const AUDIO = '0123456789';
+const FONT = 'fonts/InterVariable.woff2';
 let desk, upstream, model, cookie;
 let modelStatus = 200;
 
 before(async () => {
   upstream = await fakeServer((req, res) => {
-    const [, , slug, file] = req.url.split('/');
+    const [, , slug, ...assetPath] = req.url.split('/');
+    const file = assetPath.join('/');
     if (slug === UNMARKED) {
       return req.headers.authorization === `Bearer ${TOKEN}`
         ? res.writeHead(200).end('unmarked owner response')
@@ -30,6 +32,7 @@ before(async () => {
     const headers = { 'x-explainer-owner-only': '1', 'cache-control': 'no-store' };
     if (file === 'points.json') return res.writeHead(200, headers).end(JSON.stringify(POINTS));
     if (file === 'stage.html') return res.writeHead(200, headers).end('<section>Beispiel</section>');
+    if (file === FONT) return res.writeHead(200, headers).end('fixture-font');
     if (file === 'audio.mp3' && req.headers.range === 'bytes=2-4') {
       return res.writeHead(206, { ...headers, 'content-length': 3, 'content-range': 'bytes 2-4/10' }).end(AUDIO.slice(2, 5));
     }
@@ -64,7 +67,7 @@ it('denies logged-out and expired requests before contacting the publisher or mo
   const expired = issueCookie(Date.now() - 31 * 86400_000).split(';')[0];
   for (const inactive of [undefined, expired]) {
     const headers = inactive ? { cookie: inactive } : {};
-    for (const file of ['points.json', 'stage.html', 'audio.mp3']) {
+    for (const file of ['points.json', 'stage.html', 'audio.mp3', FONT]) {
       const r = await asset(file, { headers: { ...headers, range: 'bytes=2-4' } });
       assert.equal(r.status, 401);
       assert.equal(r.headers.get('cache-control'), 'no-store');
@@ -77,13 +80,17 @@ it('denies logged-out and expired requests before contacting the publisher or mo
 
 it('serves native assets and audio Range to owner without extending the general explainer cache', async () => {
   const { fetchExplainerFile } = await import('../src/explainer.js');
-  for (const file of ['points.json', 'stage.html', 'points.json']) {
+  for (const file of ['points.json', 'stage.html', 'points.json', FONT]) {
     const r = await asset(file, { headers: { cookie, authorization: 'Bearer from-browser' } });
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('cache-control'), 'no-store');
     assert.equal(r.headers.get('x-explainer-owner-only'), '1');
     assert.equal(r.headers.get('authorization'), null);
-    await r.text();
+    const body = await r.text();
+    if (file === FONT) {
+      assert.equal(r.headers.get('content-type'), 'font/woff2');
+      assert.equal(body, 'fixture-font');
+    }
     assert.equal(upstream.seen.at(-1).headers.authorization, `Bearer ${TOKEN}`);
     assert.equal(upstream.seen.at(-1).headers.cookie, undefined);
   }
