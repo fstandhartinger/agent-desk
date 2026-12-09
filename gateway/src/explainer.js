@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { audit } from './audit.js';
@@ -162,7 +163,10 @@ export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits }) {
     return sendJson(res, 400, { error: 'Wähle einen Punkt und gib eine kurze Frage ein.' });
   }
   const model = cfg.explainerOwnerAskModel();
-  if (!model) return sendJson(res, 503, { error: 'Die Fragenfunktion für private Erklärungen ist deaktiviert.' });
+  const slugDigest = createHash('sha256').update(slug).digest('hex');
+  if (!model || !cfg.explainerOwnerAskDigests().includes(slugDigest)) {
+    return sendJson(res, 503, { error: 'Die Fragenfunktion für private Erklärungen ist deaktiviert.' });
+  }
   const rate = limits.check(sid, 'chat');
   const spend = limits.check(sid, 'spend');
   const gate = rate.ok ? spend : rate;
