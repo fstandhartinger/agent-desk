@@ -35,7 +35,7 @@ import { createResearchManager, withResearchAttach } from './research/manager.js
 import { completeChat } from './llm.js';
 import { createCardOpeningAudio } from './cardOpeningAudio.js';
 
-const EXPLAINER_ROUTE = /^\/api\/explainer\/([^/]+)\/([^/]+|end-frames\/\d{3}\.(?:png|webp))$/;
+const EXPLAINER_ROUTE = /^\/api\/explainer\/([^/]+)\/([^/]+|end-frames\/\d{3}\.(?:png|webp)|fonts\/InterVariable\.woff2)$/;
 const EXPLAINER_PREFIX = '/api/explainer/';
 const EXPLAINER_LOG_PATH = '/api/explainer/*';
 
