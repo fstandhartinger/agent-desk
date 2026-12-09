@@ -11,12 +11,16 @@ import { DESK_ORIGIN, fakeServer, login, setEnv, startGateway } from './helpers/
 const SLUG = 'private-fixture-eee1234';
 const UNMARKED = 'private-fixture-unmarked';
 const TOKEN = randomBytes(32).toString('hex');
-const BODY = { pointId: 'chosen', question: 'Wie ist dieser Punkt gemeint?' };
+const BODY = { pointId: 'chosen', question: 'Welche Stichprobe und welche Auflage gelten?' };
+const LATE_DETAIL = 'x'.repeat(1100) + '\nStichprobe: 4.231 Fälle. Auflage: Abgleich nach Finalisierung.';
 const POINTS = {
   page: { context: 'Other page content' },
   points: {
     chosen: { title: 'Auswahl', short: 'Beispielinhalt', sources: ['Internal reference'] },
     companion: { title: 'Nachtrag', short: 'Ergänzende Zahl', more: 'Bedingung' },
+    ...Object.fromEntries(Array.from({ length: 11 }, (_, i) =>
+      [`earlier-${i}`, { title: `Früherer Abschnitt ${i}`, more: 'y'.repeat(2200) }])),
+    relevant: { title: 'Späterer Abschnitt', more: LATE_DETAIL },
   },
 };
 const AUDIO = '0123456789';
@@ -143,11 +147,13 @@ it('answers using the selected point and supporting points from the same authori
   assert.deepEqual(call.provider, { zdr: true, data_collection: 'deny' });
   assert.equal(call.model, 'provider/synthetic');
   assert.deepEqual(call.reasoning, { enabled: false });
-  assert.deepEqual(JSON.parse(call.messages[1].content), {
-    point: 'Auswahl\nBeispielinhalt',
-    supportingPoints: ['Nachtrag\nErgänzende Zahl\nBedingung'],
-    question: BODY.question,
-  });
+  const evidence = JSON.parse(call.messages[1].content);
+  assert.equal(evidence.point, 'Auswahl\nBeispielinhalt');
+  assert.equal(evidence.question, BODY.question);
+  assert.equal(evidence.supportingPoints[0], `Späterer Abschnitt\n${LATE_DETAIL}`);
+  assert.equal(evidence.supportingPoints[1], 'Nachtrag\nErgänzende Zahl\nBedingung');
+  assert.ok(evidence.supportingPoints.every((excerpt) => excerpt.length <= 2000));
+  assert.ok(evidence.supportingPoints.join('').length <= 20_000);
   const { limits } = await import('../src/limits.js');
   assert.equal(limits.costToday(), 0.001);
 
