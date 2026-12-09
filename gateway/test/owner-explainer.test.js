@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +12,13 @@ const SLUG = 'private-fixture-eee1234';
 const UNMARKED = 'private-fixture-unmarked';
 const TOKEN = randomBytes(32).toString('hex');
 const BODY = { pointId: 'chosen', question: 'Wie ist dieser Punkt gemeint?' };
-const POINTS = { page: { context: 'Other page content' }, points: { chosen: { title: 'Auswahl', short: 'Beispielinhalt' } } };
+const POINTS = {
+  page: { context: 'Other page content' },
+  points: {
+    chosen: { title: 'Auswahl', short: 'Beispielinhalt', sources: ['Internal reference'] },
+    companion: { title: 'Nachtrag', short: 'Ergänzende Zahl', more: 'Bedingung' },
+  },
+};
 const AUDIO = '0123456789';
 const FONT = 'fonts/InterVariable.woff2';
 let desk, upstream, model, cookie;
@@ -46,6 +52,7 @@ before(async () => {
   setEnv({
     EXPLAINER_ORIGIN: upstream.url, EXPLAINER_OWNER_ASSET_TOKEN: TOKEN,
     DESK_OWNER_EXPLAINER_ASK_MODEL: 'provider/synthetic', OPENROUTER_BASE_URL: model.url,
+    DESK_OWNER_EXPLAINER_ASK_DIGESTS: createHash('sha256').update(SLUG).digest('hex'),
   });
   desk = await startGateway();
   cookie = (await login(desk.base)).cookie;
@@ -122,9 +129,9 @@ it('rejects unmarked credentialed assets and keeps public asset loads uncredenti
   assert.equal(upstream.seen.at(-1).headers.authorization, undefined);
 });
 
-it('answers only about the chosen owner point, using a single configured ZDR model', async () => {
+it('answers using the selected point and supporting points from the same authorized page', async () => {
   assert.equal((await ask(cookie, { origin: 'https://other.invalid' })).status, 403);
-  assert.equal((await ask(cookie, { slug: 'public-fixture' })).status, 404);
+  assert.equal((await ask(cookie, { slug: 'public-fixture' })).status, 503);
   assert.equal((await ask(cookie, { body: { ...BODY, pointId: 'constructor' } })).status, 404);
   assert.equal(model.seen.length, 0);
   const r = await ask(cookie);
@@ -135,7 +142,12 @@ it('answers only about the chosen owner point, using a single configured ZDR mod
   const call = model.seen[0].body;
   assert.deepEqual(call.provider, { zdr: true, data_collection: 'deny' });
   assert.equal(call.model, 'provider/synthetic');
-  assert.deepEqual(JSON.parse(call.messages[1].content), { point: 'Auswahl\nBeispielinhalt', question: BODY.question });
+  assert.deepEqual(call.reasoning, { enabled: false });
+  assert.deepEqual(JSON.parse(call.messages[1].content), {
+    point: 'Auswahl\nBeispielinhalt',
+    supportingPoints: ['Nachtrag\nErgänzende Zahl\nBedingung'],
+    question: BODY.question,
+  });
   const { limits } = await import('../src/limits.js');
   assert.equal(limits.costToday(), 0.001);
 
@@ -154,6 +166,13 @@ it('requires explicit Ask configuration and rejects a revoked owner even after a
     }
   } finally {
     process.env.DESK_OWNER_EXPLAINER_ASK_MODEL = configuredModel;
+  }
+  const configuredDigests = process.env.DESK_OWNER_EXPLAINER_ASK_DIGESTS;
+  try {
+    process.env.DESK_OWNER_EXPLAINER_ASK_DIGESTS = '0'.repeat(64);
+    assert.equal((await ask(cookie)).status, 503);
+  } finally {
+    process.env.DESK_OWNER_EXPLAINER_ASK_DIGESTS = configuredDigests;
   }
   const loggedOut = await fetch(desk.base + '/api/auth/logout', { method: 'POST', headers: { origin: DESK_ORIGIN, cookie } });
   assert.equal(loggedOut.status, 200);
