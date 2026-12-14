@@ -28,6 +28,7 @@ import { redact, redactDeep, redactDeepAsync } from './redact.js';
 import { secretValueCount, secretWindowCount, scanSecretSources, startSecretSourceScan } from './secretValues.js';
 import { syncWindowFile, windowFileAgeWarning, PUSH_EVERY_MS } from './windowSync.js';
 import { HOME } from './paths.js';
+import { askLocal } from './pointAsk.js';
 
 const VERSION = '1.0.0';
 const PING_MS = 20_000;
@@ -109,6 +110,7 @@ export function buildMethods(claude, host = 'lechonk') {
     'map.discover': map.discover,
     'map.search': map.search,
     'map.status': map.status,
+    ...(process.env.DESK_LOCAL_POINT_ASK === '1' ? { 'explainer.askLocal': askLocal } : {}),
     'laptop.recent': laptopRecent, // start briefing fallback: last messages of the laptop main session (mirror)
     'claude.start': claude.start,
     'claude.send': claude.send,

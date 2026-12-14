@@ -27,6 +27,8 @@ export const cfg = {
   explainerOwnerAssetToken: () => env('EXPLAINER_OWNER_ASSET_TOKEN'),
   explainerOwnerAskDigests: () => env('DESK_OWNER_EXPLAINER_ASK_DIGESTS')
     .split(',').map((item) => item.trim().toLowerCase()).filter((item) => /^[a-f0-9]{64}$/.test(item)),
+  explainerOwnerLocalAskDigests: () => env('DESK_OWNER_EXPLAINER_LOCAL_ASK_DIGESTS')
+    .split(',').map((item) => item.trim().toLowerCase()).filter((item) => /^[a-f0-9]{64}$/.test(item)),
   explainerOwnerAskModel: () => {
     const model = env('DESK_OWNER_EXPLAINER_ASK_MODEL').trim();
     return /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/i.test(model) ? model : '';

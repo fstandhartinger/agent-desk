@@ -63,6 +63,7 @@ export const METHOD_PARAMS = {
   'map.discover': { path: 'string', query: 'string', offset: 'integer', limit: 'integer', since: 'string' },
   'map.search': { query: 'string', source: 'string', path: 'string', limit: 'integer', since: 'string', offset: 'integer' },
   'map.status': {},
+  'explainer.askLocal': { point: 'string', supportingPoints: 'array', question: 'string' },
   'laptop.recent': { limit: 'integer' },
   // read-only shell in bubblewrap over the scrubbed corpus (Sandy bridge only, src/sandbox.js): 1-2,000 characters, no NUL
   'sandbox.exec': { command: 'string' },

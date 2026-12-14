@@ -170,7 +170,7 @@ export function createApp({ deviceOptions = {}, traceOptions = {} } = {}) {
       if (file === 'ask') {
         if (req.method === 'POST' && (!req.headers.origin || !originOk(req))) return sendJson(res, 403, { error: TEXT.badOrigin });
         if (!owner) return sendJson(res, 404, { error: TEXT.notFound });
-        return handleOwnerExplainerAsk(req, res, slug, { sid, limits });
+        return handleOwnerExplainerAsk(req, res, slug, { sid, limits, hub });
       }
       return handleExplainer(req, res, slug, file, { owner });
     }

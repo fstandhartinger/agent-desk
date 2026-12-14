@@ -1,0 +1,19 @@
+[Unit]
+Description=Agent Desk protected Point Ask model on LeChonk
+After=network.target
+
+[Service]
+ExecStart=%h/.local/share/desk-point-ask/runtime/llama-server --host 127.0.0.1 --port 18519 --offline --log-disable --model %h/.local/share/desk-point-ask/Qwen3-4B-Q4_K_M.gguf --alias desk-local --threads 8 --ctx-size 8192 --parallel 1 --cache-ram 0 --no-context-shift --reasoning off --no-webui
+CPUQuota=800%
+MemoryMax=6G
+Nice=10
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=true
+StandardOutput=null
+StandardError=null
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
