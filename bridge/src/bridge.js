@@ -51,6 +51,7 @@ export const METHOD_TIMEOUT_MS = {
   'job.start': 60_000, // quota-pace (15 s) + job-start (30 s) + a card that is allowed to take 25 s
   'audio.finish': 120_000, // ffmpeg encodes up to 30 min of stereo
   'sandbox.exec': 35_000, // up to 8 s in the queue + 20 s wall clock + kill grace; the gateway waits 40 s
+  'explainer.askLocal': 48_000,
 };
 
 /**
