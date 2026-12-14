@@ -163,12 +163,12 @@ function pointTerms(text) {
     .filter((term) => term.length >= 4));
 }
 
-function supportingPoints(points, selectedId, question, budget = 20_000) {
+function supportingPoints(points, selectedId, question, { budget = 20_000, excerptLimit = 2000 } = {}) {
   const questionTerms = pointTerms(question);
   const candidates = Object.entries(points)
     .filter(([id]) => id !== selectedId)
     .map(([, point]) => {
-      const excerpt = pointExcerpt(point, 2000);
+      const excerpt = pointExcerpt(point, excerptLimit);
       const terms = pointTerms(excerpt);
       const matches = [...questionTerms].filter((term) => terms.has(term)).length;
       return { excerpt, matches };
@@ -211,8 +211,8 @@ export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits, hub
     const point = points && Object.hasOwn(points, pointId) ? points[pointId] : null;
     if (!point) return sendJson(res, 404, { error: TEXT.notFound });
     const evidence = {
-      point: pointExcerpt(point, 4000),
-      supportingPoints: supportingPoints(points, pointId, question, local ? 6000 : undefined),
+      point: pointExcerpt(point, local ? 1800 : 4000),
+      supportingPoints: supportingPoints(points, pointId, question, local ? { budget: 2400, excerptLimit: 1200 } : undefined),
       question: question.trim(),
     };
     if (local) {
