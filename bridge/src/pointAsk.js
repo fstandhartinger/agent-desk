@@ -33,7 +33,7 @@ export async function askLocal({ point, supportingPoints, question }) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     redirect: 'error',
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({
       model: 'desk-local',
       max_tokens: 420,
