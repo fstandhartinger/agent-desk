@@ -163,7 +163,7 @@ function pointTerms(text) {
     .filter((term) => term.length >= 4));
 }
 
-function supportingPoints(points, selectedId, question) {
+function supportingPoints(points, selectedId, question, budget = 20_000) {
   const questionTerms = pointTerms(question);
   const candidates = Object.entries(points)
     .filter(([id]) => id !== selectedId)
@@ -175,7 +175,7 @@ function supportingPoints(points, selectedId, question) {
     })
     .sort((left, right) => right.matches - left.matches);
   const excerpts = [];
-  let remaining = 20_000;
+  let remaining = budget;
   for (const { excerpt } of candidates) {
     if (!excerpt || excerpt.length > remaining) continue;
     excerpts.push(excerpt);
@@ -184,8 +184,8 @@ function supportingPoints(points, selectedId, question) {
   return excerpts;
 }
 
-/** Owner-only questions stay out of chat transcripts and go to one explicitly configured ZDR model. */
-export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits }) {
+/** Owner-only questions stay out of chat transcripts. Each edition has an explicit route. */
+export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits, hub }) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: TEXT.methodNotAllowed });
   if (!SLUG.test(slug) || !cfg.explainerOwnerAssetToken()) return sendJson(res, 404, { error: TEXT.notFound });
   const { question, pointId } = await readJson(req, 4096);
@@ -195,7 +195,9 @@ export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits }) {
   }
   const model = cfg.explainerOwnerAskModel();
   const slugDigest = createHash('sha256').update(slug).digest('hex');
-  if (!model || !cfg.explainerOwnerAskDigests().includes(slugDigest)) {
+  const local = cfg.explainerOwnerLocalAskDigests().includes(slugDigest);
+  if ((!local && (!model || !cfg.explainerOwnerAskDigests().includes(slugDigest))) ||
+      (local && !hub.status().some((bridge) => bridge.host === 'lechonk' && bridge.caps.includes('explainer.askLocal')))) {
     return sendJson(res, 503, { error: 'Die Fragenfunktion für private Erklärungen ist deaktiviert.' });
   }
   const rate = limits.check(sid, 'chat');
@@ -210,9 +212,17 @@ export async function handleOwnerExplainerAsk(req, res, slug, { sid, limits }) {
     if (!point) return sendJson(res, 404, { error: TEXT.notFound });
     const evidence = {
       point: pointExcerpt(point, 4000),
-      supportingPoints: supportingPoints(points, pointId, question),
+      supportingPoints: supportingPoints(points, pointId, question, local ? 6000 : undefined),
       question: question.trim(),
     };
+    if (local) {
+      const { answer } = await hub.call('explainer.askLocal', evidence, { host: 'lechonk' });
+      if (answer) {
+        audit({ action: 'explainer.owner_ask', cost_usd: 0 });
+        return sendJson(res, 200, { answer });
+      }
+      return sendJson(res, 502, { error: 'Die Frage konnte gerade nicht beantwortet werden.' });
+    }
     const { message, costUsd } = await completeChat({
       model, zdrOnly: true, reasoning: { enabled: false }, maxTokens: 1600, signal: AbortSignal.timeout(30_000),
       messages: [

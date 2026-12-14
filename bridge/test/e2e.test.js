@@ -39,8 +39,17 @@ test('METHOD_PARAMS lists exactly the methods the bridges serve (LeChonk + Sandy
   const { METHOD_PARAMS } = await import('../src/params.js');
   const { buildMethods } = await import('../src/bridge.js');
   assert.deepEqual(Object.keys(buildMethods({}, 'lechonk')).sort(), [...gw.hello.caps].sort());
-  const union = new Set([...Object.keys(buildMethods({}, 'lechonk')), ...Object.keys(buildMethods({}, 'sandy'))]);
-  assert.deepEqual(Object.keys(METHOD_PARAMS).sort(), [...union].sort());
+  const previous = process.env.DESK_LOCAL_POINT_ASK;
+  try {
+    process.env.DESK_LOCAL_POINT_ASK = '1';
+    const sandy = buildMethods({}, 'sandy');
+    assert.equal(sandy['explainer.askLocal'], undefined);
+    const union = new Set([...Object.keys(buildMethods({}, 'lechonk')), ...Object.keys(sandy)]);
+    assert.deepEqual(Object.keys(METHOD_PARAMS).sort(), [...union].sort());
+  } finally {
+    if (previous === undefined) delete process.env.DESK_LOCAL_POINT_ASK;
+    else process.env.DESK_LOCAL_POINT_ASK = previous;
+  }
 });
 
 test('ctx.core returns AGENTS.md', async () => {
