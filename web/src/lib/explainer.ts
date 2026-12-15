@@ -90,11 +90,15 @@ export function sceneAt(x: Explainer, t: number) {
   return scenes.find((s) => t >= s.start && t < s.end) ?? scenes[scenes.length - 1];
 }
 
-/** Stage time shown before the first play: the first scene once its opening animation has settled, not a blank t=0. */
+/** Preview a scene after its opening animation, staying within short scenes. */
+export function scenePreviewTime(scene: Scene): number {
+  return scene.start + Math.min(4.5, (scene.end - scene.start) * 0.5);
+}
+
+/** Stage time shown before the first play. */
 export function posterTime(x: Explainer): number {
   const first = x.timeline.scenes[0];
-  if (!first) return 0;
-  return first.start + Math.min(4.5, (first.end - first.start) * 0.5);
+  return first ? scenePreviewTime(first) : 0;
 }
 
 export function buildContext(x: Explainer, t: number, pointId?: string | null): PageContext {

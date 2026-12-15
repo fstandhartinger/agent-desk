@@ -1,7 +1,7 @@
-import type { Explainer } from '../../lib/explainer';
+import type { Explainer, Scene } from '../../lib/explainer';
 import { fmtTime } from '../../lib/format';
 
-export default function Chapters({ explainer, sceneId, onSeek }: { explainer: Explainer; sceneId: string | null; onSeek: (t: number) => void }) {
+export default function Chapters({ explainer, sceneId, onSelect }: { explainer: Explainer; sceneId: string | null; onSelect: (scene: Scene) => void }) {
   const { scenes } = explainer.timeline;
   if (scenes.length < 2) return null;
   return (
@@ -14,7 +14,7 @@ export default function Chapters({ explainer, sceneId, onSeek }: { explainer: Ex
             <li key={s.id}>
               <button
                 type="button"
-                onClick={() => onSeek(s.start + 0.01)}
+                onClick={() => onSelect(s)}
                 aria-current={cur ? 'step' : undefined}
                 className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[14px] transition-colors ${cur ? 'bg-violet/[0.12] text-fg' : 'text-fg-2 hover:bg-white/[0.04]'}`}
               >

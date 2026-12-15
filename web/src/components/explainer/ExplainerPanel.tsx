@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Copy, Expand, Gauge, ListVideo, Maximize2, Minimize2, Pause, Play, RotateCcw, RotateCw, Shrink, X } from 'lucide-react';
-import { assetUrl, endFrameAt, slideTextAt, loadExplainer, posterTime, rememberExplainer, sceneAt, titleOf, type Explainer } from '../../lib/explainer';
+import { assetUrl, endFrameAt, slideTextAt, loadExplainer, posterTime, rememberExplainer, sceneAt, scenePreviewTime, titleOf, type Explainer, type Scene } from '../../lib/explainer';
 import { getPlayer, pageStore, registerPlayer, selectPoint } from '../../lib/page';
 import { useStore } from '../../lib/store';
 import { kinoStore, OVERLAY_W, toggleKino } from '../../lib/layout';
@@ -55,6 +55,7 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
 
   const audio = useRef<HTMLAudioElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const chapterPreview = useRef<number | null>(null);
   const scrub = useRef<ScrubberHandle>(null);
   const timeText = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -100,10 +101,22 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
   const seek = useCallback((t: number) => {
     const a = audio.current;
     if (!a) return;
+    chapterPreview.current = null;
     const d = (Number.isFinite(a.duration) && a.duration) || duration;
     a.currentTime = clamp(t, 0, Math.max(0, d - 0.05));
     setStarted(true);
   }, [duration]);
+
+  const selectChapter = (scene: Scene) => {
+    seek(scene.start + 0.01);
+    if (audio.current?.paused) chapterPreview.current = scenePreviewTime(scene);
+  };
+
+  const stageTime = useCallback((ex: Explainer, t: number, isPaused: boolean) => {
+    // Keep the audio and captions at the chapter start while showing a readable frame.
+    if (isPaused && chapterPreview.current !== null) return chapterPreview.current;
+    return t === 0 && !startedRef.current ? posterTime(ex) : t;
+  }, []);
 
   const openPoint = useCallback((id: string) => {
     const ex = pageStore.get().explainer;
@@ -188,7 +201,7 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
     if (!x) return;
     const a = audio.current!;
     const words = x.timeline.words;
-    let raf = 0, lastAudio = -1, lastPerf = 0, lastDrawn = -1, lastWord = -2, lastScene = '';
+    let raf = 0, lastAudio = -1, lastPerf = 0, lastDrawn = -1, lastStage = -1, lastWord = -2, lastScene = '';
     const tick = (now: number) => {
       const at = a.currentTime;
       if (at !== lastAudio) {
@@ -196,14 +209,17 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
         lastPerf = now;
       }
       const t = a.paused ? at : Math.min(at + ((now - lastPerf) / 1000) * a.playbackRate, at + 0.25);
-      if (t !== lastDrawn) {
-        lastDrawn = t;
+      const renderAt = stageTime(x, t, a.paused);
+      if (renderAt !== lastStage) {
+        lastStage = renderAt;
         try {
-          // Before the first play the stage shows the poster frame instead of a black t=0.
-          stageWin()?.seekTo?.(t === 0 && !startedRef.current ? posterTime(x) : t);
+          stageWin()?.seekTo?.(renderAt);
         } catch {
           /* stage not ready yet */
         }
+      }
+      if (t !== lastDrawn) {
+        lastDrawn = t;
         const d = (Number.isFinite(a.duration) && a.duration) || x.timeline.duration;
         scrub.current?.update(t, d);
         if (timeText.current) timeText.current.textContent = `${fmtTime(t)} / ${fmtTime(d)}`;
@@ -224,27 +240,29 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [x]);
+  }, [x, stageTime]);
 
   // Deep link: ?t= seeks, ?p= opens a point once the stage is ready.
   const onStageLoad = useCallback(() => {
     const ex = pageStore.get().explainer;
     if (!ex) return;
     post({ type: 'explainer-points', ids: Object.keys(ex.points.points) });
-    // The tick below only redraws when the time changes, so the poster frame is drawn here once the stage can take it.
-    if (!startedRef.current && !initial.current.t) stageWin()?.seekTo?.(posterTime(ex));
     const { t, p } = initial.current;
-    if (t && audio.current) {
-      audio.current.currentTime = t;
+    const a = audio.current;
+    if (t && a) {
+      a.currentTime = t;
       setStarted(true);
     }
+    // The audio clock may have stopped changing before the stage became ready.
+    if (a) stageWin()?.seekTo?.(stageTime(ex, a.currentTime, a.paused));
     if (p) openPoint(p);
     initial.current = { slug: null, t: 0, p: null };
     post({ type: 'highlight', id: pageStore.get().pointId });
-  }, [openPoint]);
+  }, [openPoint, stageTime]);
 
   const pick = (s: string | null) => {
     writeSlug(s);
+    chapterPreview.current = null;
     setStarted(false);
     setPaused(true);
     setSlug(s);
@@ -400,7 +418,7 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
               )}
 
               <div className="mt-5">
-                <Chapters explainer={x} sceneId={sceneId} onSeek={seek} />
+                <Chapters explainer={x} sceneId={sceneId} onSelect={selectChapter} />
               </div>
             </>
           )}
@@ -412,6 +430,7 @@ export default function ExplainerPanel({ onAsk }: { onAsk: () => void }) {
         src={assetUrl(slug, 'audio.mp3')}
         preload="auto"
         onPlay={() => {
+          chapterPreview.current = null;
           setPaused(false);
           setStarted(true);
         }}
