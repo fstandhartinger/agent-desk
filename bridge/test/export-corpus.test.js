@@ -129,6 +129,51 @@ test('incremental: unchanged documents are hard links of the old files, a change
   assert.notEqual(fs.statSync(path.join(out, rel)).ino, before.ino);
 });
 
+test('automatic rescrub writes changed output and reuses byte-identical files', { skip }, (t) => {
+  const fixture = makeFixture();
+  t.after(() => fixture.cleanup());
+  const note = path.join(fixture.home, 'desk-knowledge', 'topics', 'fixture.md');
+  const sample = 'SyntheticFixtureMarker48739';
+  fixture.write(note, `The note contains the marker ${sample}.`, '2026-11-02T10:00:00Z');
+  fixture.run();
+
+  const output = path.join(fixture.home, 'corpus');
+  const args = [script, '--db', path.join(fixture.mapDir, 'index.sqlite'), '--out', output];
+  const metaFile = path.join(output, '.corpus-meta.json');
+  const meta = () => JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  const exportedNote = path.join(output, `wissen/${homeRel(note)}.txt`);
+  const stable = path.join(output, 'board/22/1.txt');
+  const run = (env) => {
+    const r = spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: 120_000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+
+  run(fixture.env);
+  const first = meta();
+  const noteInode = fs.statSync(exportedNote).ino;
+  const stableInode = fs.statSync(stable).ino;
+  assert.ok(fs.readFileSync(exportedNote, 'utf8').includes(sample));
+
+  const nextEnv = { ...fixture.env, DESK_FIXTURE_TOKEN: sample };
+  run(nextEnv);
+  const next = meta();
+  assert.notEqual(next.redactSig, first.redactSig);
+  assert.equal(next.indexBuiltAt, first.indexBuiltAt);
+  assert.equal(next.fullAt, next.builtAt);
+  assert.equal(next.written, 1);
+  assert.equal(next.reused, first.files - 1);
+  assert.notEqual(fs.statSync(exportedNote).ino, noteInode);
+  assert.equal(fs.statSync(stable).ino, stableInode);
+  assert.match(fs.readFileSync(exportedNote, 'utf8'), /marker \[REDACTED\]\./);
+
+  fs.writeFileSync(metaFile, JSON.stringify({ ...next, fullAt: '2026-01-01T00:00:00Z' }));
+  run(nextEnv);
+  const daily = meta();
+  assert.equal(daily.fullAt, daily.builtAt);
+  assert.equal(daily.written, 0);
+  assert.equal(daily.reused, first.files);
+});
+
 test('safety: an index that suddenly holds far fewer documents does not replace the corpus (unless forced); a locked run is skipped', { skip }, () => {
   const small = path.join(fx.home, 'small.sqlite');
   fs.copyFileSync(dbFile, small);
