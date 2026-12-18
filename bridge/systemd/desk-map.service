@@ -7,4 +7,6 @@ ExecStart=%h/apps/agent-desk-bridge/scripts/map/refresh.sh
 Environment=PATH=%h/bin:/usr/local/bin:/usr/bin:/bin
 Nice=10
 IOSchedulingClass=idle
-TimeoutStartSec=20min
+# Measured 2 Dec 2026: build 128-599 s + corpus export 581-755 s (full rewrite until PR #73); under load ~45 the sum
+# passed 20 min three times in a row. 45 min is about twice the worst completed run; the timer never overlaps (OnUnitInactiveSec).
+TimeoutStartSec=45min
