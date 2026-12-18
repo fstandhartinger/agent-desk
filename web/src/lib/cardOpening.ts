@@ -1,5 +1,5 @@
 /** Short, device-local opening. A voice that fails to begin yields to the live provider. */
-export function speakCardOpening(voice: SpeechSynthesisVoice, text: string, started: () => void, ended: (played: boolean) => void) {
+export function speakCardOpening(voice: SpeechSynthesisVoice, text: string, started: () => void, ended: (played: boolean) => void, windowMs: number) {
   const synth = globalThis.speechSynthesis;
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = voice.lang;
@@ -12,7 +12,7 @@ export function speakCardOpening(voice: SpeechSynthesisVoice, text: string, star
     if (cancel) synth.cancel();
     ended(played);
   };
-  const timer = window.setTimeout(() => finish(true), 425);
+  const timer = window.setTimeout(() => finish(true), windowMs);
   utterance.onstart = () => {
     played = true;
     clearTimeout(timer);
@@ -29,9 +29,9 @@ export interface OpeningAudio { mime: string; data: string; voice?: string }
 
 /**
  * The pre-rendered opening in the central narration voice (gateway cardOpeningAudio.js). It must START within `windowMs`,
- * otherwise it is cancelled and `ended(false)` lets the caller fall back to the device voice: never slower than before.
+ * otherwise it is cancelled and `ended(false)` lets the caller try the device voice within the remaining startup budget.
  */
-export function playCardOpeningAudio(audio: OpeningAudio, started: () => void, ended: (played: boolean) => void, windowMs = 200) {
+export function playCardOpeningAudio(audio: OpeningAudio, started: () => void, ended: (played: boolean) => void, windowMs: number) {
   let url = '';
   let el: HTMLAudioElement | null = null;
   let played = false, done = false;

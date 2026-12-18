@@ -56,6 +56,8 @@ export const voiceStore = createStore<{ state: VoiceState; option: string; activ
 export const levels = { mic: 0, speaker: 0 };
 
 const READY_TIMEOUT_MS = 15_000;
+const CARD_OPENING_START_BUDGET_MS = 425;
+const CACHED_OPENING_START_WINDOW_MS = 200;
 const MIC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
 
 /**
@@ -230,15 +232,15 @@ export class VoiceSession {
   }
 
   private async speakOpening(text: string, audio?: OpeningAudio) {
-    const deadline = performance.now() + 250;
+    const receivedAt = performance.now();
+    const deadline = receivedAt + CARD_OPENING_START_BUDGET_MS;
     const speech = await this.openingModule;
     if (this.closed) return;
-    if (!speech || !text || this.stopOpening || performance.now() > deadline || (!audio?.data && !this.localVoice)) {
+    if (!speech || !text || this.stopOpening || performance.now() - receivedAt > 250 || (!audio?.data && !this.localVoice)) {
       this.sendJson({ type: 'card_opening_result', playing: false });
       return;
     }
     this.earlyMic = [];
-    const receivedAt = performance.now();
     let cancelled = false;
     const started = (source: 'prerendered' | 'local') => () => {
       this.sendJson({ type: 'card_opening_result', playing: true, source, ...(source === 'prerendered' && audio?.voice ? { voice: audio.voice } : {}) });
@@ -258,12 +260,14 @@ export class VoiceSession {
       }
     };
     const speakLocal = () => {
-      if (!this.localVoice) { this.sendJson({ type: 'card_opening_result', playing: false }); return; }
+      const remainingMs = deadline - performance.now();
+      if (!this.localVoice || remainingMs <= 0) { this.sendJson({ type: 'card_opening_result', playing: false }); return; }
       if (audio?.data) this.event('card.opening.fallback', { from: 'prerendered', ms: Math.round(performance.now() - receivedAt) });
-      this.stopOpening = speech.speakCardOpening(this.localVoice, text, started('local'), ended());
+      this.stopOpening = speech.speakCardOpening(this.localVoice, text, started('local'), ended(), remainingMs);
     };
     if (!audio?.data) return speakLocal();
-    const stop = speech.playCardOpeningAudio(audio, started('prerendered'), ended(speakLocal));
+    const cachedWindowMs = Math.min(CACHED_OPENING_START_WINDOW_MS, deadline - performance.now());
+    const stop = speech.playCardOpeningAudio(audio, started('prerendered'), ended(speakLocal), cachedWindowMs);
     this.stopOpening = () => { cancelled = true; stop(); };
   }
 

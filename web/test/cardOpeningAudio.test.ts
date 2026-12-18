@@ -40,3 +40,46 @@ test('a blocked play falls back at once; a stalled one after the start window, a
   const s = await run(30);
   assert.equal(s.played, false); assert.ok(s.ms >= 25); assert.equal(made[0].paused, true);
 });
+
+test('cached audio and Windows share one startup budget, including loading the player', async (t) => {
+  const { VoiceSession, VOICE_OPTIONS } = await import('../src/lib/voice');
+  const opening = await import('../src/lib/cardOpening');
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  t.mock.method(performance, 'now', () => Date.now());
+  const made = fakeAudio('stalls');
+  const speechStarts: number[] = [];
+  const cancellations: number[] = [];
+  Object.assign(globalThis, {
+    SpeechSynthesisUtterance: class {},
+    speechSynthesis: {
+      speak: () => speechStarts.push(Date.now()),
+      cancel: () => cancellations.push(Date.now()),
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'SpeechSynthesisUtterance');
+    Reflect.deleteProperty(globalThis, 'speechSynthesis');
+  });
+  const results: unknown[] = [];
+  const session = new VoiceSession(VOICE_OPTIONS[0], undefined, {} as never) as unknown as {
+    openingModule: Promise<typeof opening>;
+    localVoice: SpeechSynthesisVoice;
+    sendJson: (message: unknown) => void;
+    speakOpening: (text: string, audio: typeof audio) => Promise<void>;
+  };
+  session.openingModule = new Promise((resolve) => setTimeout(() => resolve(opening), 50));
+  session.localVoice = { lang: 'de-DE' } as SpeechSynthesisVoice;
+  session.sendJson = (message) => results.push(message);
+  const started = session.speakOpening('Hallo', audio);
+  t.mock.timers.tick(50);
+  await started;
+
+  t.mock.timers.tick(200);
+  assert.equal(made[0].paused, true);
+  assert.deepEqual(speechStarts, [250]);
+  t.mock.timers.tick(174);
+  assert.deepEqual(results, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(cancellations, [425]);
+  assert.deepEqual(results, [{ type: 'card_opening_result', playing: false }]);
+});
